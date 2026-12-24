@@ -12,3 +12,4 @@ data/
 kurulum/
 *.xlsx
 *.png
+!assets/logo.png
