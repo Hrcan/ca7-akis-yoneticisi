@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="acik">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CA-7 İş Akışı Yöneticisi</title>
+  <link rel="icon" type="image/png" href="/assets/logo.png" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-box">
+      <div class="drop-title">IBM CA-7 (.txt) Dosyasını Buraya Bırakın</div>
+      <div class="drop-sub">Veritabanına hızlı toplu aktarım başlatılır</div>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <img src="/assets/logo.png" alt="Logo" class="brand-logo" />
+      <div>
+        <div class="brand-title">CA-7 İş Akışı Yöneticisi <span id="lbl-surum" class="badge-ver">v0.1.0</span></div>
+        <div id="lbl-ozet" class="brand-sub">Yükleniyor...</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <input type="file" id="inp-dosya" accept=".txt,.TXT" hidden />
+      <button id="btn-yukle" class="btn btn-primary">Dosya Yükle (.txt)</button>
+      <button id="btn-sabit" class="btn">Sabit Dosya</button>
+      <button id="btn-senkron" class="btn">Senkronize Et</button>
+      <button id="btn-temizle" class="btn btn-danger">Temizle</button>
+      <select id="cmb-tema" class="select-sm" title="Tema seç">
+        <option value="acik">Tema: Açık</option>
+        <option value="koyu">Tema: Koyu</option>
+        <option value="arctic">Tema: Arctic Ice</option>
+        <option value="lime">Tema: Cyber Lime</option>
+      </select>
+      <button id="btn-kapat" class="btn" title="Arka plan sunucusunu güvenle kapat">Kapat</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Sol Panel: CA-7 İş Listesi -->
+    <aside class="sidebar">
+      <div class="panel-head">
+        <span>CA-7 İşleri</span>
+        <span id="lbl-liste-sayac" class="muted">0 iş</span>
+      </div>
+      <div class="search-wrap">
+        <input id="txt-ara" type="text" placeholder="Job adı ara (ör. PBKBA18, PPOLG055)..." autocomplete="off" />
+      </div>
+      <div class="filter-row">
+        <label class="chk"><input type="checkbox" id="chk-aktif" /> Sadece Aktif</label>
+        <label class="chk"><input type="checkbox" id="chk-bagli" /> Sadece Bağımlı</label>
+        <label class="chk" title="Beraber çalışmaz (/JCL - REF) kayıtlarını listede göster">
+          <input type="checkbox" id="chk-bc" /> / Göster
+        </label>
+      </div>
+      <div class="tbl-header">
+        <span class="c-job">Job Adı</span>
+        <span class="c-tur">Tür</span>
+        <span class="c-saat">Başl.</span>
+        <span class="c-bag">Ön/Dev</span>
+      </div>
+      <div id="job-list-viewport" class="job-list-viewport">
+        <div id="job-list-spacer" class="job-list-spacer">
+          <div id="job-list-rows" class="job-list-rows"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Sağ Panel: Detaylar & 60 FPS Canvas -->
+    <section class="content">
+      <div class="secili-bar">
+        <div id="lbl-secili" class="secili-info">Detay ve akış şeması görmek için soldan bir job seçin veya .txt dosyası sürükleyip bırakın.</div>
+        <div class="schid-wrap">
+          <label for="cmb-schid">SCHID:</label>
+          <select id="cmb-schid" class="select-sm">
+            <option value="">Tümü</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="sema">Akış Şeması (60 FPS)</button>
+        <button class="tab" data-tab="agac">Ağaç Listesi</button>
+        <button class="tab" data-tab="kunye">İş Künyesi</button>
+        <button class="tab" data-tab="sablon">Akış Şablonu</button>
+        <button class="tab" data-tab="silinen">Silinen Akışlar</button>
+      </div>
+
+      <!-- Sekme 1: Görsel Şema + Zamanlama -->
+      <div id="tab-sema" class="tab-panel active">
+        <div class="sema-toolbar">
+          <div id="lbl-sema-baslik" class="sema-title">Bir iş seçin...</div>
+          <div class="sema-controls">
+            <label class="chk" title="Beraber çalışmaz (/JCL) kartlarını ve pembe okları göster/gizle">
+              <input type="checkbox" id="chk-sema-bc" checked /> / Göster
+            </label>
+            <select id="cmb-derinlik" class="select-sm" title="Büyük akışlarda Otomatik mod ±3 seviye gösterir">
+              <option value="oto">Derinlik: Oto</option>
+              <option value="2">±2 Seviye</option>
+              <option value="3">±3 Seviye</option>
+              <option value="5">±5 Seviye</option>
+              <option value="10">±10 Seviye</option>
+              <option value="0">Tümü</option>
+            </select>
+            <button id="btn-eksi" class="btn btn-sm">−</button>
+            <button id="btn-arti" class="btn btn-sm">+</button>
+            <button id="btn-100" class="btn btn-sm">%100</button>
+            <button id="btn-ilk" class="btn btn-sm">İlk İş</button>
+            <button id="btn-odak" class="btn btn-sm">Seçili</button>
+            <button id="btn-son" class="btn btn-sm">Son İş</button>
+            <button id="btn-sigdir" class="btn btn-sm">Sığdır</button>
+            <button id="btn-png" class="btn btn-sm btn-primary">PNG</button>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="sema-canvas"></canvas>
+          <div id="canvas-tooltip" class="canvas-tooltip hidden"></div>
+        </div>
+
+        <div class="legend-bar">
+          <span><i class="dot" style="background:#D97706"></i> Ön Şart</span>
+          <span><i class="dot" style="background:#2563EB"></i> Seçili İş</span>
+          <span><i class="dot" style="background:#059669"></i> Devam İşi</span>
+          <span><i class="dot" style="background:#DB2777"></i> Beraber Çalışmaz (/)</span>
+          <span><i class="dot" style="background:#7C3AED"></i> XPJ</span>
+          <span><i class="dot" style="background:#9CA3AF"></i> Dış / REF</span>
+          <span><i class="dot" style="background:#DC2626"></i> Döngü</span>
+          <span class="legend-tip">Tekerlek: Zoom • Sürükle: Gez • Tek tık: Okları vurgula • Çift tık: Merkez iş yap</span>
+        </div>
+
+        <div class="schedules-box">
+          <div class="sub-head">Seçili İş — Zamanlama Tanımları (SCHEDULES)</div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>SCHID</th><th>Başlangıç</th><th>Submit</th><th>Hedef</th><th>LEADTM</th><th>Tekrar</th><th>Periyot</th><th>Gün / Ay</th>
+                </tr>
+              </thead>
+              <tbody id="tbl-zaman-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sekme 2: Ağaç Listesi -->
+      <div id="tab-agac" class="tab-panel">
+        <div class="tree-split">
+          <div class="tree-pane">
+            <div id="lbl-on-agac" class="sub-head">Ön Şart Ağacı</div>
+            <div id="tree-on" class="tree-scroll"></div>
+          </div>
+          <div class="tree-pane">
+            <div id="lbl-dev-agac" class="sub-head">Devamındaki İşler Ağacı</div>
+            <div id="tree-dev" class="tree-scroll"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sekme 3: İş Künyesi -->
+      <div id="tab-kunye" class="tab-panel">
+        <div class="sub-head">CA-7 İş Künyesi (LJOB 12 Sütun)</div>
+        <div class="table-scroll full-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th style="width:160px">Alan</th><th style="width:240px">Değer</th><th>Açıklama</th></tr>
+            </thead>
+            <tbody id="tbl-kunye-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Sekme 4: Akış Şablonu -->
+      <div id="tab-sablon" class="tab-panel">
+        <div class="sablon-actions">
+          <button id="btn-sablon-kopyala" class="btn btn-sm">Şablonu Kopyala</button>
+          <button id="btn-sablon-txt" class="btn btn-sm">Metin (.txt) İndir</button>
+          <button id="btn-sablon-xlsx" class="btn btn-sm btn-primary">Excel (.xlsx) Şablon</button>
+        </div>
+        <pre id="txt-sablon" class="sablon-pre">Bir iş seçin...</pre>
+      </div>
+
+      <!-- Sekme 5: Silinen Akışlar -->
+      <div id="tab-silinen" class="tab-panel">
+        <div id="lbl-silinen" class="sub-head">Silinen Akışlar</div>
+        <div class="table-scroll full-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th>Tarih</th><th>Tür</th><th>Job Adı</th><th>Hedef / Detay</th><th>Kaynak Dosya</th></tr>
+            </thead>
+            <tbody id="tbl-silinen-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

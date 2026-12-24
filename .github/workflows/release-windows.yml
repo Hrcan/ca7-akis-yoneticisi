@@ -1,0 +1,97 @@
+name: Windows EXE Derleme ve Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python 3.13 kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Bağımlılıkları ve PyInstaller'ı kur
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt httpx pyinstaller
+
+      - name: Birim testlerini çalıştır
+        run: python -m unittest discover -s tests -v
+
+      - name: Inno Setup 6 kontrol / kurulum
+        shell: pwsh
+        run: |
+          $iscc1 = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          $iscc2 = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc1) -and -not (Test-Path $iscc2)) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Windows EXE, Kurulum Sihirbazı ve Portable ZIP derle
+        shell: cmd
+        run: build_exe.bat
+
+      - name: Çıktıları doğrula
+        shell: pwsh
+        run: |
+          $ver = (python -c "from app import __version__; print(__version__)").Trim()
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-ChildItem kurulum
+          if (-not (Test-Path "kurulum\CA7_Akis_Yoneticisi_Kurulum_v$ver.exe")) {
+            throw "Kurulum EXE olusturulamadi!"
+          }
+          if (-not (Test-Path "kurulum\CA7_Akis_Yoneticisi_Portable_v$ver.zip")) {
+            throw "Portable ZIP olusturulamadi!"
+          }
+
+      - name: GitHub Actions Artifact olarak sakla
+        uses: actions/upload-artifact@v4
+        with:
+          name: ca7-akis-yoneticisi-windows-v${{ env.VERSION }}
+          path: |
+            kurulum/CA7_Akis_Yoneticisi_Kurulum_v${{ env.VERSION }}.exe
+            kurulum/CA7_Akis_Yoneticisi_Portable_v${{ env.VERSION }}.zip
+            kurulum/SHA256.txt
+
+      - name: GitHub Release oluştur ve dosyaları ekle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v$env:VERSION" }
+          $exe = "kurulum\CA7_Akis_Yoneticisi_Kurulum_v$env:VERSION.exe"
+          $zip = "kurulum\CA7_Akis_Yoneticisi_Portable_v$env:VERSION.zip"
+          $sha = "kurulum\SHA256.txt"
+          $exeName = Split-Path $exe -Leaf
+          $zipName = Split-Path $zip -Leaf
+          $notes = @(
+            "## CA-7 İş Akışı Yöneticisi $tag (Bağımsız 60 FPS Web/Masaüstü Sürümü)",
+            "",
+            "### Kurulum Seçenekleri (Windows)",
+            "- **$exeName** — Türkçe kurulum sihirbazı (yönetici yetkisi gerektirmez)",
+            "- **$zipName** — Kurulumsuz taşınabilir (portable) sürüm",
+            "- **SHA256.txt** — Dosya doğrulama özetleri",
+            "",
+            "### Öne Çıkanlar",
+            "- Sıfır Not Responding: FastAPI arka uç + 60 FPS HTML5 Canvas graf motoru",
+            "- 12.000+ işlik sanal kaydırmalı sol liste, `/ Göster` filtresi ve `Derinlik: Oto`",
+            "- Tek tıkla ok vurgulama, çift tıkla merkez iş, PNG / TXT / Excel dışa aktarma"
+          ) -join "`n"
+
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe $zip $sha --clobber
+          } else {
+            gh release create $tag $exe $zip $sha --title "CA-7 İş Akışı Yöneticisi $tag" --notes $notes
+          }
