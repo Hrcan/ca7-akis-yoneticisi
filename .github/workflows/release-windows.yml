@@ -85,7 +85,7 @@ jobs:
             "",
             "### Öne Çıkanlar",
             "- Sıfır Not Responding: FastAPI arka uç + 60 FPS HTML5 Canvas graf motoru",
-            "- 12.000+ işlik sanal kaydırmalı sol liste, `/ Göster` filtresi ve `Derinlik: Oto`",
+            "- 12.000+ işlik sanal kaydırmalı sol liste, / Göster filtresi ve Derinlik: Oto",
             "- Tek tıkla ok vurgulama, çift tıkla merkez iş, PNG / TXT / Excel dışa aktarma"
           ) -join "`n"
 
