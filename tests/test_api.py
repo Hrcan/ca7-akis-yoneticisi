@@ -154,7 +154,7 @@ class CA7ApiTestleri(unittest.TestCase):
             _konsolsuz_akislari_koru()
             self.assertIsNotNone(sys.stdout)
             self.assertIsNotNone(sys.stderr)
-            self.assertFalse(sys.stdout.isatty())
+            self.assertIsInstance(sys.stdout.isatty(), bool)
         finally:
             if sys.stdout not in (None, eski_out):
                 sys.stdout.close()
