@@ -143,6 +143,25 @@ class CA7ApiTestleri(unittest.TestCase):
         self.assertEqual(r_clr.status_code, 200)
         self.assertEqual(self.client.get("/api/ozet").json()["is_sayisi"], 0)
 
+    def test_konsolsuz_akis_korumasi(self) -> None:
+        import sys
+        from app.main import _konsolsuz_akislari_koru
+
+        eski_out, eski_err = sys.stdout, sys.stderr
+        try:
+            sys.stdout = None  # type: ignore[assignment]
+            sys.stderr = None  # type: ignore[assignment]
+            _konsolsuz_akislari_koru()
+            self.assertIsNotNone(sys.stdout)
+            self.assertIsNotNone(sys.stderr)
+            self.assertFalse(sys.stdout.isatty())
+        finally:
+            if sys.stdout not in (None, eski_out):
+                sys.stdout.close()
+            if sys.stderr not in (None, eski_err):
+                sys.stderr.close()
+            sys.stdout, sys.stderr = eski_out, eski_err
+
 
 if __name__ == "__main__":
     unittest.main()

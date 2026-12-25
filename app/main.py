@@ -49,7 +49,16 @@ def _uygulama_penceresi_ac(url: str) -> None:
     webbrowser.open(url)
 
 
+def _konsolsuz_akislari_koru() -> None:
+    """PyInstaller console=False modunda sys.stdout/stderr None olduğunda çökmeyi önler."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
 def main() -> None:
+    _konsolsuz_akislari_koru()
     port = _bos_port_bul(8765)
     url = f"http://127.0.0.1:{port}"
     app = uygulama_olustur()
@@ -57,7 +66,13 @@ def main() -> None:
     if os.environ.get("CA7_NO_BROWSER") != "1":
         threading.Thread(target=_uygulama_penceresi_ac, args=(url,), daemon=True).start()
 
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_config=None,
+        access_log=False,
+    )
 
 
 if __name__ == "__main__":
