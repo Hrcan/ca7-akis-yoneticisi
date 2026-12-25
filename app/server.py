@@ -6,7 +6,7 @@ import os
 import tempfile
 import threading
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
@@ -26,74 +26,123 @@ OTO_DERINLIK_ESIK = 80
 OTO_VARSAYILAN_SEVIYE = 3
 
 
-def agac_katmanla(
-    agac_veri: dict[str, Any],
-    isaret: int,
-    maks_seviye: int | None = None,
-    beraber_calismaz_goster: bool = True,
-) -> tuple[dict[str, dict[str, Any]], list[tuple[str, str, bool, bool]]]:
-    """Ağacı benzersiz düğümlere ve ileri akan (kaynak, hedef, dongu, bc) kenarlarına çevirir."""
-    dugumler: dict[str, dict[str, Any]] = {}
-    kenarlar: set[tuple[str, str, bool, bool]] = set()
-    yan_onek = "on:" if isaret < 0 else "dev:"
+def _bfs_taraf_katmanla(
+    baslangic: str,
+    komsu_haritasi: dict[str, list[str]],
+    maks_derinlik: int | None = None,
+    bc_goster: bool = True,
+) -> tuple[dict[str, int], list[tuple[str, str, bool]], int, int]:
+    """
+    Seçili işten başlayarak en kısa mesafeye (BFS) göre düğüm seviyelerini ve ileri kenarları hesaplar.
+    Dönüş: (mesafeler{job: seviye}, kenarlar[(yakin_job, uzak_job, bc)], normal_sayisi, bc_sayisi)
+    - '/' önekli (beraber çalışmaz) düğümler yaprak bırakılır, alt dalları açılmaz.
+    - Her kenar kesinlikle seviye d -> d+1 (veya daha küçük seviye -> daha büyük seviye) yönündedir.
+    """
+    kok_bc = beraber_calismaz_mi(baslangic)
+    mesafe: dict[str, int] = {baslangic: 0}
+    kuyruk: deque[str] = deque([baslangic])
+    bc_kume: set[str] = set()
+    normal_kume: set[str] = set()
 
-    def _gez(
-        d: dict[str, Any],
-        seviye: int,
-        ebeveyn_key: str | None,
-        ebeveyn_bc: bool = False,
-    ) -> None:
-        if maks_seviye is not None and seviye > maks_seviye:
-            return
-        ad = str(d["job_adi"])
-        dongu = bool(d.get("dongu", False))
-        bc = bool(d.get("beraber_calismaz", beraber_calismaz_mi(ad)))
-        if not beraber_calismaz_goster and seviye > 0 and bc:
-            return
-        anahtar = f"{yan_onek}{ad}" if (seviye > 0 and bc) else ad
-        onceki = dugumler.get(anahtar)
-        if onceki is None or seviye > onceki["seviye"]:
-            dugumler[anahtar] = {
-                "id": anahtar,
-                "job_adi": ad,
-                "seviye": seviye,
-                "katman": seviye * isaret,
-                "zaman_ozeti": str(d.get("zaman_ozeti", "") or "-"),
-                "tur": str(d.get("tur", "") or "-"),
-                "aktif": bool(d.get("aktif", True)),
-                "dongu": dongu or (bool(onceki["dongu"]) if onceki else False),
-                "beraber_calismaz": bc or (bool(onceki.get("beraber_calismaz", False)) if onceki else False),
-            }
-        else:
-            onceki["dongu"] = bool(onceki["dongu"]) or dongu
-            onceki["beraber_calismaz"] = bool(onceki.get("beraber_calismaz", False)) or bc
-        if ebeveyn_key is not None:
-            kenar_bc = bc or ebeveyn_bc
-            if isaret < 0:
-                kenarlar.add((anahtar, ebeveyn_key, dongu, kenar_bc))
-            else:
-                kenarlar.add((ebeveyn_key, anahtar, dongu, kenar_bc))
-        if not dongu and (maks_seviye is None or seviye < maks_seviye):
-            for c in d.get("cocuklar", []):
-                _gez(c, seviye + 1, anahtar, bc)
+    while kuyruk:
+        cur = kuyruk.popleft()
+        d = mesafe[cur]
+        if maks_derinlik is not None and d >= maks_derinlik:
+            continue
+        if d > 0 and beraber_calismaz_mi(cur):
+            continue
+        if kok_bc and d >= 1:
+            continue
+        for komsu in sorted(set(komsu_haritasi.get(cur, []))):
+            if komsu == baslangic:
+                continue
+            komsu_bc = beraber_calismaz_mi(komsu)
+            if komsu_bc:
+                bc_kume.add(komsu)
+                if not bc_goster:
+                    continue
+            if komsu not in mesafe:
+                mesafe[komsu] = d + 1
+                if not komsu_bc:
+                    normal_kume.add(komsu)
+                    kuyruk.append(komsu)
 
-    _gez(agac_veri["kok"], 0, None, False)
-    return dugumler, sorted(kenarlar)
+    # Sadece kesinlikle ileri (mesafe[u] < mesafe[v]) akan kenarları ekle
+    kenarlar: set[tuple[str, str, bool]] = set()
+    for u, du in mesafe.items():
+        if du > 0 and beraber_calismaz_mi(u):
+            continue
+        if kok_bc and du >= 1:
+            continue
+        for v in komsu_haritasi.get(u, []):
+            dv = mesafe.get(v)
+            if dv is not None and dv > du:
+                kenarlar.add((u, v, beraber_calismaz_mi(u) or beraber_calismaz_mi(v)))
+
+    return mesafe, sorted(kenarlar), len(normal_kume), len(bc_kume)
+
+
+def _kritik_yol_taraf(
+    baslangic: str,
+    mesafe: dict[str, int],
+    kenarlar: list[tuple[str, str, bool]],
+    dongu_refler: set[str],
+) -> list[str]:
+    """
+    Katmanlı DAG üzerinde seçili işten başlayarak en uzun (ana) normal iş zincirini bulur.
+    Dönüş: [baslangic, adim1, adim2, ...] (normal işler; beraber çalışmaz ve döngü ref hariç).
+    """
+    ileri: dict[str, list[str]] = defaultdict(list)
+    for u, v, bc in kenarlar:
+        if bc or v in dongu_refler or beraber_calismaz_mi(v):
+            continue
+        if mesafe.get(v, 0) > mesafe.get(u, 0):
+            ileri[u].append(v)
+
+    memo: dict[str, tuple[int, int, str, list[str]]] = {}
+
+    def _en_uzun(node: str) -> tuple[int, int, str, list[str]]:
+        if node in memo:
+            return memo[node]
+        cocuklar = sorted(set(ileri.get(node, [])))
+        if not cocuklar:
+            res = (0, 0, node, [node])
+            memo[node] = res
+            return res
+        en_iyi: tuple[int, int, str, list[str]] | None = None
+        for c in cocuklar:
+            uzunluk, derece, son_ad, yol = _en_uzun(c)
+            aday = (uzunluk + 1, derece + len(cocuklar), son_ad, [node, *yol])
+            if en_iyi is None or (aday[0], aday[1], -len(aday[2]), aday[2]) > (
+                en_iyi[0], en_iyi[1], -len(en_iyi[2]), en_iyi[2]
+            ):
+                en_iyi = aday
+        memo[node] = en_iyi or (0, 0, node, [node])
+        return memo[node]
+
+    return _en_uzun(baslangic)[3]
 
 
 def sema_verisi_uret(
-    detay: dict[str, Any],
+    secili_job: str,
+    is_bilgileri: dict[str, dict[str, Any]],
+    on_komsu: dict[str, list[str]],
+    dev_komsu: dict[str, list[str]],
     derinlik: str = "oto",
     bc_goster: bool = True,
 ) -> dict[str, Any]:
-    """60 FPS HTML5 Canvas grafı için katmanlı düğüm ve kenar listesini üretir."""
-    is_b = detay["is"]
-    secili_job = str(is_b["job_adi"])
-    on_n = int(detay["on_sart_agaci"]["toplam_bagli_is"])
-    dev_n = int(detay["devam_agaci"]["toplam_bagli_is"])
-    on_bc = int(detay["on_sart_agaci"].get("beraber_calismaz_sayisi", 0))
-    dev_bc = int(detay["devam_agaci"].get("beraber_calismaz_sayisi", 0))
-    toplam_bagli = on_n + dev_n + on_bc + dev_bc
+    """
+    Sabit BFS katmanlaması + on/dev taraf izolasyonu + Kritik Yol (Ana Akış) ile
+    60 FPS HTML5 Canvas graf verisini üretir.
+    """
+    # Önce tam toplamları (sınırsız BFS ile) hızlıca hesapla
+    _, _, on_toplam_normal, on_toplam_bc = _bfs_taraf_katmanla(
+        secili_job, on_komsu, maks_derinlik=300, bc_goster=True
+    )
+    _, _, dev_toplam_normal, dev_toplam_bc = _bfs_taraf_katmanla(
+        secili_job, dev_komsu, maks_derinlik=300, bc_goster=True
+    )
+    toplam_bagli = on_toplam_normal + dev_toplam_normal + on_toplam_bc + dev_toplam_bc
 
     oto_kisitlandi = False
     maks_seviye: int | None = None
@@ -106,20 +155,53 @@ def sema_verisi_uret(
         if val > 0:
             maks_seviye = val
 
-    on_dugum, on_kenar = agac_katmanla(
-        detay["on_sart_agaci"], -1, maks_seviye=maks_seviye, beraber_calismaz_goster=bc_goster
+    on_mesafe, on_kenar_ham, _, _ = _bfs_taraf_katmanla(
+        secili_job, on_komsu, maks_derinlik=maks_seviye or 300, bc_goster=bc_goster
     )
-    dev_dugum, dev_kenar = agac_katmanla(
-        detay["devam_agaci"], 1, maks_seviye=maks_seviye, beraber_calismaz_goster=bc_goster
+    dev_mesafe, dev_kenar_ham, _, _ = _bfs_taraf_katmanla(
+        secili_job, dev_komsu, maks_derinlik=maks_seviye or 300, bc_goster=bc_goster
     )
 
+    # Karşı tarafta daha yakın seviyede bulunan işleri döngü referansı olarak işaretle
+    on_dongu_ref: set[str] = set()
+    dev_dongu_ref: set[str] = set()
+    for job, d_on in on_mesafe.items():
+        if d_on == 0 or beraber_calismaz_mi(job):
+            continue
+        d_dev = dev_mesafe.get(job)
+        if d_dev is not None and d_dev > 0:
+            if d_dev <= d_on:
+                on_dongu_ref.add(job)
+            else:
+                dev_dongu_ref.add(job)
+
+    # Kritik Yol (Ana Akış): Sol en uzun zincir + Seçili İş + Sağ en uzun zincir
+    sol_kritik_ham = _kritik_yol_taraf(secili_job, on_mesafe, on_kenar_ham, on_dongu_ref)
+    sag_kritik_ham = _kritik_yol_taraf(secili_job, dev_mesafe, dev_kenar_ham, dev_dongu_ref)
+
+    sol_kritik_ids = [f"on:{j}" for j in reversed(sol_kritik_ham[1:])]
+    sag_kritik_ids = [f"dev:{j}" for j in sag_kritik_ham[1:]]
+    kritik_id_zincir = [*sol_kritik_ids, secili_job, *sag_kritik_ids]
+    kritik_id_set = set(kritik_id_zincir)
+    kritik_kenar_set = {
+        (kritik_id_zincir[i], kritik_id_zincir[i + 1])
+        for i in range(len(kritik_id_zincir) - 1)
+    }
+    kritik_zincir_adlar = [
+        *reversed(sol_kritik_ham[1:]),
+        secili_job,
+        *sag_kritik_ham[1:],
+    ]
+
+    # Düğümleri oluştur (on: ve dev: kesinlikle izole!)
     tum_dugum: dict[str, dict[str, Any]] = {}
-    for k, v in on_dugum.items():
-        tum_dugum[k] = {**v, "rol": "on"}
-    for k, v in dev_dugum.items():
-        if k not in tum_dugum or k == secili_job:
-            tum_dugum[k] = {**v, "rol": "devam"}
 
+    def _bilgi(job: str) -> dict[str, Any]:
+        return is_bilgileri.get(
+            job, {"job_adi": job, "zaman_ozeti": "-", "tur": "REF", "aktif": True}
+        )
+
+    is_b = _bilgi(secili_job)
     tum_dugum[secili_job] = {
         "id": secili_job,
         "job_adi": secili_job,
@@ -129,34 +211,120 @@ def sema_verisi_uret(
         "tur": str(is_b.get("tur", "-") or "-"),
         "aktif": bool(is_b.get("aktif", True)),
         "dongu": False,
+        "dongu_ref": False,
         "beraber_calismaz": beraber_calismaz_mi(secili_job),
+        "kritik": True,
         "rol": "secili",
     }
 
-    # Katman içi sıralama (normal işler üstte, '/' işler altta)
+    for job, d in on_mesafe.items():
+        if d == 0:
+            continue
+        b = _bilgi(job)
+        nid = f"on:{job}"
+        tum_dugum[nid] = {
+            "id": nid,
+            "job_adi": job,
+            "seviye": d,
+            "katman": -d,
+            "zaman_ozeti": str(b.get("zaman_ozeti", "-") or "-"),
+            "tur": str(b.get("tur", "-") or "-"),
+            "aktif": bool(b.get("aktif", True)),
+            "dongu": False,
+            "dongu_ref": job in on_dongu_ref,
+            "beraber_calismaz": beraber_calismaz_mi(job),
+            "kritik": nid in kritik_id_set,
+            "rol": "on",
+        }
+
+    for job, d in dev_mesafe.items():
+        if d == 0:
+            continue
+        b = _bilgi(job)
+        nid = f"dev:{job}"
+        tum_dugum[nid] = {
+            "id": nid,
+            "job_adi": job,
+            "seviye": d,
+            "katman": d,
+            "zaman_ozeti": str(b.get("zaman_ozeti", "-") or "-"),
+            "tur": str(b.get("tur", "-") or "-"),
+            "aktif": bool(b.get("aktif", True)),
+            "dongu": False,
+            "dongu_ref": job in dev_dongu_ref,
+            "beraber_calismaz": beraber_calismaz_mi(job),
+            "kritik": nid in kritik_id_set,
+            "rol": "devam",
+        }
+
+    # Kenarları soldan sağa yönlü olarak oluştur
+    kenar_listesi: list[dict[str, Any]] = []
+    eklenen_kenar: set[tuple[str, str]] = set()
+
+    for yakin, uzak, bc in on_kenar_ham:
+        k_id = f"on:{uzak}"
+        h_id = secili_job if yakin == secili_job else f"on:{yakin}"
+        if k_id in tum_dugum and h_id in tum_dugum and (k_id, h_id) not in eklenen_kenar:
+            eklenen_kenar.add((k_id, h_id))
+            kenar_listesi.append(
+                {
+                    "kaynak": k_id,
+                    "hedef": h_id,
+                    "dongu": bool(tum_dugum[k_id]["dongu_ref"]),
+                    "beraber_calismaz": bc,
+                    "kritik": (k_id, h_id) in kritik_kenar_set,
+                }
+            )
+
+    for yakin, uzak, bc in dev_kenar_ham:
+        k_id = secili_job if yakin == secili_job else f"dev:{yakin}"
+        h_id = f"dev:{uzak}"
+        if k_id in tum_dugum and h_id in tum_dugum and (k_id, h_id) not in eklenen_kenar:
+            eklenen_kenar.add((k_id, h_id))
+            kenar_listesi.append(
+                {
+                    "kaynak": k_id,
+                    "hedef": h_id,
+                    "dongu": bool(tum_dugum[h_id]["dongu_ref"]),
+                    "beraber_calismaz": bc,
+                    "kritik": (k_id, h_id) in kritik_kenar_set,
+                }
+            )
+
+    # Katmanlara göre dikey yerleşim (Kritik yol üstte, normal işler ortada, döngü/beraber çalışmaz altta)
     katman_gruplari: dict[int, list[str]] = defaultdict(list)
     for k, v in tum_dugum.items():
         katman_gruplari[int(v["katman"])].append(k)
 
     kart_g, kart_y, yatay_aralik, dikey_aralik = 216, 82, 76, 22
     dugum_listesi: list[dict[str, Any]] = []
+    katman_basliklari: list[dict[str, Any]] = []
     normal_adaylar: list[tuple[int, int, str]] = []
 
     for katman, anahtarlar in sorted(katman_gruplari.items()):
         anahtarlar.sort(
             key=lambda k: (
+                0 if tum_dugum[k].get("kritik") else 1,
                 1 if tum_dugum[k].get("beraber_calismaz") else 0,
+                1 if tum_dugum[k].get("dongu_ref") else 0,
                 str(tum_dugum[k].get("job_adi", k)),
             )
         )
         toplam_y = len(anahtarlar) * kart_y + (len(anahtarlar) - 1) * dikey_aralik
         bas_y = -toplam_y / 2.0
         x = katman * (kart_g + yatay_aralik)
+        baslik = (
+            "SEÇİLİ İŞ"
+            if katman == 0
+            else (f"ÖN ŞART S{abs(katman)}" if katman < 0 else f"DEVAM S{katman}")
+        )
+        katman_basliklari.append({"katman": katman, "x": x, "y": bas_y - 22, "baslik": baslik})
+
         for idx, anahtar in enumerate(anahtarlar):
             v = tum_dugum[anahtar]
             y = bas_y + idx * (kart_y + dikey_aralik)
             dugum_listesi.append({**v, "x": x, "y": y})
-            if not v.get("beraber_calismaz"):
+            if not v.get("beraber_calismaz") and not v.get("dongu_ref"):
                 normal_adaylar.append((katman, idx, anahtar))
 
     if normal_adaylar:
@@ -166,22 +334,17 @@ def sema_verisi_uret(
         ilk_id = secili_job
         son_id = secili_job
 
-    tum_kenar = sorted({*on_kenar, *dev_kenar})
-    kenar_listesi = [
-        {"kaynak": k, "hedef": h, "dongu": d, "beraber_calismaz": bc}
-        for k, h, d, bc in tum_kenar
-        if k in tum_dugum and h in tum_dugum
-    ]
-
     return {
         "secili_id": secili_job,
         "ilk_id": ilk_id,
         "son_id": son_id,
-        "on_sart_toplam": on_n,
-        "devam_toplam": dev_n,
-        "beraber_calismaz_toplam": on_bc + dev_bc,
+        "on_sart_toplam": on_toplam_normal,
+        "devam_toplam": dev_toplam_normal,
+        "beraber_calismaz_toplam": on_toplam_bc + dev_toplam_bc,
         "maks_seviye": maks_seviye,
         "oto_kisitlandi": oto_kisitlandi,
+        "kritik_zincir": kritik_zincir_adlar,
+        "katmanlar": katman_basliklari,
         "dugumler": dugum_listesi,
         "kenarlar": kenar_listesi,
     }
@@ -299,13 +462,14 @@ def uygulama_olustur(db_yolu: Path | str | None = None) -> FastAPI:
             asil = hedef.lstrip("/")
             if asil and ca7_db.is_var_mi(asil):
                 hedef = asil
-        try:
-            detay = ca7_db.is_detay(hedef, schid=schid or None)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=f"İş bulunamadı: {hedef}") from exc
+        schid_temiz = schid.strip() if schid else ""
+        is_bilgileri, on_komsu, dev_komsu, zaman_map = ca7_db.komsu_haritalari(schid_temiz or None)
+        if hedef not in is_bilgileri:
+            raise HTTPException(status_code=404, detail=f"İş bulunamadı: {hedef}")
 
+        zamanlar_ham = zaman_map.get(hedef, [])
         zaman_satirlar = []
-        for z in detay["zamanlamalar"]:
+        for z in zamanlar_ham:
             tekrar = "-"
             if z.get("repeat_int"):
                 tekrar = (
@@ -330,13 +494,23 @@ def uygulama_olustur(db_yolu: Path | str | None = None) -> FastAPI:
                 }
             )
 
-        sema = sema_verisi_uret(detay, derinlik=derinlik, bc_goster=bc_goster)
+        tum_schidler = sorted(
+            {str(z.get("schid", "")) for z in zamanlar_ham if z.get("schid")}
+        )
+        sema = sema_verisi_uret(
+            hedef,
+            is_bilgileri,
+            on_komsu,
+            dev_komsu,
+            derinlik=derinlik,
+            bc_goster=bc_goster,
+        )
         return {
-            "is": detay["is"],
-            "schidler": detay["schidler"],
-            "aktif_schid": detay["aktif_schid"],
-            "dogrudan_on_sart_sayisi": len(detay["dogrudan_on_sartlar"]),
-            "dogrudan_devam_sayisi": len(detay["dogrudan_devamlar"]),
+            "is": is_bilgileri[hedef],
+            "schidler": tum_schidler,
+            "aktif_schid": schid_temiz,
+            "dogrudan_on_sart_sayisi": len(set(on_komsu.get(hedef, []))),
+            "dogrudan_devam_sayisi": len(set(dev_komsu.get(hedef, []))),
             "zamanlamalar": zaman_satirlar,
             "sema": sema,
             "sure_ms": round((time.perf_counter() - t0) * 1000.0, 1),

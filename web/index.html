@@ -94,6 +94,12 @@
         <div class="sema-toolbar">
           <div id="lbl-sema-baslik" class="sema-title">Bir iş seçin...</div>
           <div class="sema-controls">
+            <label class="chk" title="Seçili işten geçen ana zinciri kalın altın oklarla vurgula">
+              <input type="checkbox" id="chk-kritik" checked /> ★ Kritik Yol
+            </label>
+            <label class="chk" title="Kritik yol dışındaki yan dalları soluklaştır">
+              <input type="checkbox" id="chk-soluk" /> Yan Dalları Soluklaştır
+            </label>
             <label class="chk" title="Beraber çalışmaz (/JCL) kartlarını ve pembe okları göster/gizle">
               <input type="checkbox" id="chk-sema-bc" checked /> / Göster
             </label>
@@ -116,19 +122,21 @@
           </div>
         </div>
 
+        <div id="lbl-kritik-yol" class="kritik-bar hidden"></div>
+
         <div class="canvas-wrap">
           <canvas id="sema-canvas"></canvas>
           <div id="canvas-tooltip" class="canvas-tooltip hidden"></div>
         </div>
 
         <div class="legend-bar">
+          <span><i class="line-dot" style="background:#F59E0B"></i> ★ Kritik Yol (Ana Akış)</span>
           <span><i class="dot" style="background:#D97706"></i> Ön Şart</span>
           <span><i class="dot" style="background:#2563EB"></i> Seçili İş</span>
           <span><i class="dot" style="background:#059669"></i> Devam İşi</span>
           <span><i class="dot" style="background:#DB2777"></i> Beraber Çalışmaz (/)</span>
           <span><i class="dot" style="background:#7C3AED"></i> XPJ</span>
-          <span><i class="dot" style="background:#9CA3AF"></i> Dış / REF</span>
-          <span><i class="dot" style="background:#DC2626"></i> Döngü</span>
+          <span><i class="dot" style="background:#9CA3AF"></i> Dış / Döngü Ref</span>
           <span class="legend-tip">Tekerlek: Zoom • Sürükle: Gez • Tek tık: Okları vurgula • Çift tık: Merkez iş yap</span>
         </div>
 

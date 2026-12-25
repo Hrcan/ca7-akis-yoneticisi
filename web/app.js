@@ -292,14 +292,17 @@
   }
 
   // ------------------ 60 FPS HTML5 CANVAS GRAF MOTORU ------------------
-  function renkPaleti(n) {
+  function renkPaleti(n, kritikVurgula) {
     if (n.dongu) return ["#FEF2F2", "#DC2626", "#991B1B"];
     if (n.beraber_calismaz) return ["#FDF2F8", "#DB2777", "#9D174D"];
+    if (n.dongu_ref) return ["#F3F4F6", "#9CA3AF", "#4B5563"];
     if (n.rol === "secili") return ["#EFF6FF", "#2563EB", "#1D4ED8"];
     if (n.tur === "REF") return ["#F3F4F6", "#9CA3AF", "#4B5563"];
     if (n.tur === "XPJ") return ["#F5F3FF", "#7C3AED", "#5B21B6"];
-    if (n.rol === "on") return ["#FFFBEB", "#D97706", "#92400E"];
-    return ["#ECFDF5", "#059669", "#065F46"];
+    if (n.rol === "on") {
+      return kritikVurgula && n.kritik ? ["#FFFBEB", "#F59E0B", "#B45309"] : ["#FFFBEB", "#D97706", "#92400E"];
+    }
+    return kritikVurgula && n.kritik ? ["#ECFDF5", "#F59E0B", "#B45309"] : ["#ECFDF5", "#059669", "#065F46"];
   }
 
   function semaVerisiYukle(sema) {
@@ -315,6 +318,18 @@
     }
     $("lbl-sema-baslik").innerHTML =
       `<b>${sema.secili_id}</b> • Ön Şart: ${sema.on_sart_toplam} → <b>Seçili İş</b> → Devam: ${sema.devam_toplam}${bcEk}${kisitEk}`;
+
+    const kBar = $("lbl-kritik-yol");
+    const zincir = sema.kritik_zincir || [];
+    if (zincir.length > 1) {
+      const parcalar = zincir.map((ad) =>
+        ad === sema.secili_id ? `<b style="color:var(--accent)">[${ad}]</b>` : `<b>${ad}</b>`
+      );
+      kBar.innerHTML = `<span style="color:#F59E0B;font-weight:700;">★ Ana Akış (${zincir.length} adım):</span> ${parcalar.join(" → ")}`;
+      kBar.classList.remove("hidden");
+    } else {
+      kBar.classList.add("hidden");
+    }
 
     if ((sema.dugumler || []).length > 8) {
       kartaOdakla(sema.secili_id);
@@ -356,7 +371,7 @@
       if (n.x + KART_G > maxX) maxX = n.x + KART_G;
       if (n.y + KART_Y > maxY) maxY = n.y + KART_Y;
     }
-    const pad = 40;
+    const pad = 44;
     const bw = Math.max(1, maxX - minX + pad * 2);
     const bh = Math.max(1, maxY - minY + pad * 2);
     state.scale = Math.min(1.2, Math.max(0.08, Math.min(w / bw, h / bh)));
@@ -410,6 +425,8 @@
     }
 
     const sema = state.detay.sema;
+    const kritikVurgula = $("chk-kritik").checked;
+    const yanSoluk = $("chk-soluk").checked && kritikVurgula;
     const viewMinX = (-state.camX) / state.scale - 260;
     const viewMaxX = (w - state.camX) / state.scale + 260;
     const viewMinY = (-state.camY) / state.scale - 140;
@@ -420,46 +437,89 @@
 
     const hl = state.highlightId;
 
-    // 1) Kenarlar (Viewport Culling ile sadece görünen oklar çizilir)
-    for (const e of sema.kenarlar) {
-      const k = state.nodeMap.get(e.kaynak);
-      const t = state.nodeMap.get(e.hedef);
-      if (!k || !t) continue;
-      const x1 = k.x + KART_G, y1 = k.y + KART_Y / 2;
-      const x2 = t.x, y2 = t.y + KART_Y / 2;
-      if (Math.max(x1, x2) < viewMinX || Math.min(x1, x2) > viewMaxX ||
-          Math.max(y1, y2) < viewMinY || Math.min(y1, y2) > viewMaxY) {
-        continue;
+    // 0) Sütun başlıkları (ÖN ŞART S1, SEÇİLİ İŞ, DEVAM S1...)
+    if (state.scale >= 0.35 && sema.katmanlar) {
+      const koyu = document.documentElement.getAttribute("data-theme") !== "acik";
+      ctx.font = "700 11px Segoe UI, sans-serif";
+      ctx.textAlign = "left";
+      for (const kb of sema.katmanlar) {
+        if (kb.x + KART_G < viewMinX || kb.x > viewMaxX || kb.y < viewMinY || kb.y > viewMaxY) continue;
+        if (kb.katman === 0) ctx.fillStyle = koyu ? "#60A5FA" : "#1D4ED8";
+        else if (kb.katman < 0) ctx.fillStyle = koyu ? "#FBBF24" : "#92400E";
+        else ctx.fillStyle = koyu ? "#34D399" : "#065F46";
+        ctx.fillText(kb.baslik, kb.x + 6, kb.y);
       }
-      const ilgili = !hl || e.kaynak === hl || e.hedef === hl;
-      ctx.save();
-      ctx.globalAlpha = ilgili ? (hl ? 1.0 : 0.78) : 0.14;
-      ctx.strokeStyle = e.dongu ? "#DC2626" : (e.beraber_calismaz ? "#DB2777" : (hl && ilgili ? "#2563EB" : "#64748B"));
-      ctx.lineWidth = (hl && ilgili) ? 2.4 : 1.5;
-      if (e.dongu || e.beraber_calismaz) ctx.setLineDash([6, 4]);
-
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      if (x2 > x1 + 10) {
-        const dx = (x2 - x1) * 0.45;
-        ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2);
-      } else {
-        const ustY = Math.min(y1, y2) - 65;
-        ctx.bezierCurveTo(x1 + 40, ustY, x2 - 40, ustY, x2, y2);
-      }
-      ctx.stroke();
-
-      // Ok ucu
-      ctx.setLineDash([]);
-      ctx.fillStyle = ctx.strokeStyle;
-      ctx.beginPath();
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - 8, y2 - 4.5);
-      ctx.lineTo(x2 - 8, y2 + 4.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
     }
+
+    // 1) Kenarlar (Önce yan dallar, en üstte Kritik Yol okları — Viewport Culling ile)
+    const kenarCiz = (sadeceKritik) => {
+      for (const e of sema.kenarlar) {
+        const isK = kritikVurgula && Boolean(e.kritik);
+        if (sadeceKritik !== isK) continue;
+        const k = state.nodeMap.get(e.kaynak);
+        const t = state.nodeMap.get(e.hedef);
+        if (!k || !t) continue;
+        const x1 = k.x + KART_G, y1 = k.y + KART_Y / 2;
+        const x2 = t.x, y2 = t.y + KART_Y / 2;
+        if (Math.max(x1, x2) < viewMinX || Math.min(x1, x2) > viewMaxX ||
+            Math.max(y1, y2) < viewMinY || Math.min(y1, y2) > viewMaxY) {
+          continue;
+        }
+        const ilgili = !hl || e.kaynak === hl || e.hedef === hl;
+        ctx.save();
+        if (hl) {
+          ctx.globalAlpha = ilgili ? 1.0 : 0.12;
+        } else if (isK) {
+          ctx.globalAlpha = 1.0;
+        } else {
+          ctx.globalAlpha = yanSoluk ? 0.22 : 0.72;
+        }
+
+        if (hl && ilgili) {
+          ctx.strokeStyle = isK ? "#F59E0B" : "#3B82F6";
+          ctx.lineWidth = isK ? 3.2 : 2.3;
+        } else if (isK) {
+          ctx.strokeStyle = "#F59E0B";
+          ctx.lineWidth = 3.0;
+        } else if (e.beraber_calismaz) {
+          ctx.strokeStyle = "#DB2777";
+          ctx.lineWidth = 1.5;
+        } else if (e.dongu) {
+          ctx.strokeStyle = "#9CA3AF";
+          ctx.lineWidth = 1.4;
+        } else {
+          ctx.strokeStyle = "#64748B";
+          ctx.lineWidth = 1.5;
+        }
+        if ((e.dongu || e.beraber_calismaz) && !isK) ctx.setLineDash([6, 4]);
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        if (x2 > x1 + 10) {
+          const dx = (x2 - x1) * 0.45;
+          ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2);
+        } else {
+          const ustY = Math.min(y1, y2) - 65;
+          ctx.bezierCurveTo(x1 + 40, ustY, x2 - 40, ustY, x2, y2);
+        }
+        ctx.stroke();
+
+        // Ok ucu
+        ctx.setLineDash([]);
+        ctx.fillStyle = ctx.strokeStyle;
+        const ucBoy = isK ? 9.5 : 7.5;
+        const ucYari = isK ? 5.2 : 4.2;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - ucBoy, y2 - ucYari);
+        ctx.lineTo(x2 - ucBoy, y2 + ucYari);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+    kenarCiz(false);
+    kenarCiz(true);
 
     // 2) Kartlar (Viewport Culling)
     const detayGoster = state.scale >= 0.35;
@@ -467,10 +527,12 @@
       if (n.x + KART_G < viewMinX || n.x > viewMaxX || n.y + KART_Y < viewMinY || n.y > viewMaxY) {
         continue;
       }
-      const [arka, kenar, vurgu] = renkPaleti(n);
+      const [arka, kenar, vurgu] = renkPaleti(n, kritikVurgula);
+      const isK = kritikVurgula && Boolean(n.kritik);
       const vurgulu = n.id === hl || n.id === state.hoverId;
 
       ctx.save();
+      if (!hl && yanSoluk && !isK) ctx.globalAlpha = 0.45;
       yuvarlakDikdortgen(ctx, n.x, n.y, KART_G, KART_Y, 8);
       ctx.fillStyle = arka;
       ctx.fill();
@@ -483,8 +545,8 @@
       ctx.restore();
 
       ctx.strokeStyle = kenar;
-      ctx.lineWidth = (n.rol === "secili" || vurgulu) ? 3 : 1.6;
-      if (n.beraber_calismaz) ctx.setLineDash([6, 3]);
+      ctx.lineWidth = (n.rol === "secili" || isK || vurgulu) ? 2.8 : 1.5;
+      if (n.beraber_calismaz || n.dongu_ref) ctx.setLineDash([6, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -502,9 +564,10 @@
         ctx.fillText(saat, n.x + 12, n.y + 49, KART_G - 24);
 
         let rozet = `${n.tur} · ${n.aktif ? "Aktif" : "Pasif"} · S${n.seviye}`;
-        if (n.dongu) rozet = "DÖNGÜ";
+        if (n.dongu_ref) rozet = `DÖNGÜ REF · S${n.seviye}`;
         else if (n.beraber_calismaz) rozet = n.rol === "secili" ? "SEÇİLİ · BERABER ÇALIŞMAZ" : `BERABER ÇALIŞMAZ · S${n.seviye}`;
         else if (n.rol === "secili") rozet = `SEÇİLİ · ${n.tur}`;
+        else if (isK) rozet = `★ ANA AKIŞ · S${n.seviye}`;
         else if (n.tur === "REF") rozet = "DIŞ / REF";
         ctx.fillStyle = vurgu;
         ctx.font = "700 10.5px Segoe UI, sans-serif";
@@ -592,6 +655,8 @@
     });
 
     // Şema kontrolleri
+    $("chk-kritik").onchange = cizPlanla;
+    $("chk-soluk").onchange = cizPlanla;
     $("cmb-schid").onchange = () => state.seciliJob && isSec(state.seciliJob, $("cmb-schid").value);
     $("cmb-derinlik").onchange = () => state.seciliJob && isSec(state.seciliJob, $("cmb-schid").value);
     $("chk-sema-bc").onchange = () => state.seciliJob && isSec(state.seciliJob, $("cmb-schid").value);

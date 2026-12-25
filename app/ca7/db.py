@@ -694,6 +694,23 @@ class CA7Veritabani:
         onb = self._onbellek_getir()
         return hedef in onb["is_bilgileri"]
 
+    def komsu_haritalari(
+        self, schid: str | None = None
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]], dict[str, list[str]], dict[str, list[dict[str, Any]]]]:
+        """Önbellekten (is_bilgileri, on_komsu, dev_komsu, zaman_map) döndürür."""
+        schid_filtre = str(schid).strip() if schid else ""
+        onb = self._onbellek_getir()
+        if not schid_filtre:
+            return onb["is_bilgileri"], onb["on_komsu_tumu"], onb["dev_komsu_tumu"], onb["zaman_map"]
+        on_komsu: dict[str, list[str]] = {}
+        dev_komsu: dict[str, list[str]] = {}
+        for k, h, r_schid in onb["bagimliliklar"]:
+            if r_schid not in (schid_filtre, "000", ""):
+                continue
+            dev_komsu.setdefault(k, []).append(h)
+            on_komsu.setdefault(h, []).append(k)
+        return onb["is_bilgileri"], on_komsu, dev_komsu, onb["zaman_map"]
+
     def is_detay(
         self,
         job_adi: str,
@@ -703,25 +720,10 @@ class CA7Veritabani:
         """Seçili işin zamanlamalarını, doğrudan ve tam derinlikli ağaçlarını döndürür."""
         hedef = job_adi.strip().upper()
         schid_filtre = str(schid).strip() if schid else ""
-        onb = self._onbellek_getir()
-        is_bilgileri = onb["is_bilgileri"]
-        zaman_map = onb["zaman_map"]
+        is_bilgileri, on_komsu, dev_komsu, zaman_map = self.komsu_haritalari(schid_filtre)
 
         if hedef not in is_bilgileri:
             raise KeyError(f"CA-7 işi bulunamadı: {hedef}")
-
-        if not schid_filtre:
-            on_komsu = onb["on_komsu_tumu"]
-            dev_komsu = onb["dev_komsu_tumu"]
-        else:
-            on_komsu = {}
-            dev_komsu = {}
-            for k, h, r_schid in onb["bagimliliklar"]:
-                # SCHID filtresi verilmişse yalnızca eşleşen (veya 000 = tümü) bağlantıları dahil et
-                if r_schid not in (schid_filtre, "000", ""):
-                    continue
-                dev_komsu.setdefault(k, []).append(h)
-                on_komsu.setdefault(h, []).append(k)
 
         on_agac = agac_olustur(
             hedef,
